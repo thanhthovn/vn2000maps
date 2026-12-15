@@ -14,9 +14,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -38,21 +39,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.thanhtho.vn2000maps.ui.theme.VN2000MapsTheme
-import kotlin.math.cos
-import kotlin.math.sin
-import kotlin.math.sqrt
-import kotlin.math.atan2
-import kotlin.math.PI
-
-private const val EARTH_RADIUS_M = 6_371_008.8
-
-data class SurveyPoint(
-    val latitude: Double,
-    val longitude: Double
-)
+import java.util.Locale
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -69,21 +60,22 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun GISSurveyApp() {
     val points = remember { mutableStateListOf<SurveyPoint>() }
-    var showAddPoint by remember { mutableStateOf(false) }
+    var showPointDialog by remember { mutableStateOf(false) }
+    var editingPointIndex by remember { mutableStateOf<Int?>(null) }
+    var showClearConfirmation by remember { mutableStateOf(false) }
     var polygonClosed by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("Sẵn sàng khảo sát") }
 
     val area = calculateArea(points, polygonClosed)
     val perimeter = calculatePerimeter(points, polygonClosed)
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background
-    ) { padding ->
+    Scaffold(containerColor = MaterialTheme.colorScheme.background) { insets ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(insets)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Header()
@@ -91,89 +83,105 @@ private fun GISSurveyApp() {
             MapPlaceholder(
                 pointCount = points.size,
                 polygonClosed = polygonClosed,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
+                modifier = Modifier.fillMaxWidth().height(190.dp)
             )
             MeasurementSummary(
                 area = area,
                 perimeter = perimeter,
-                pointCount = points.size
+                pointCount = points.size,
+                polygonClosed = polygonClosed
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Button(
-                    onClick = { showAddPoint = true },
+                    onClick = {
+                        editingPointIndex = null
+                        showPointDialog = true
+                    },
                     modifier = Modifier.weight(1f)
-                ) {
-                    Text("+ Nhập điểm")
-                }
+                ) { Text("+ Nhập điểm") }
                 OutlinedButton(
                     onClick = {
-                        if (points.size >= 3) {
-                            polygonClosed = !polygonClosed
-                            message = if (polygonClosed) "Đã khép kín thửa đất" else "Đã mở đường đo"
+                        if (!polygonClosed) {
+                            if (calculateArea(points, true) > 0.01) {
+                                polygonClosed = true
+                                message = "Đã khép kín thửa đất"
+                            } else {
+                                message = "Không thể khép thửa: các điểm gần như thẳng hàng"
+                            }
                         } else {
-                            message = "Cần ít nhất 3 điểm để khép thửa"
+                            polygonClosed = false
+                            message = "Đã mở đường đo"
                         }
                     },
-                    modifier = Modifier.weight(1f),
-                    enabled = points.size >= 3
-                ) {
-                    Text(if (polygonClosed) "Mở thửa" else "Khép thửa")
-                }
+                    enabled = points.size >= 3,
+                    modifier = Modifier.weight(1f)
+                ) { Text(if (polygonClosed) "Mở thửa" else "Khép thửa") }
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("Danh sách điểm", fontWeight = FontWeight.SemiBold)
+                Column {
+                    Text("Danh sách điểm", fontWeight = FontWeight.Bold)
+                    Text(
+                        "${points.size} điểm đã nhập",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 TextButton(
-                    onClick = {
-                        points.clear()
-                        polygonClosed = false
-                        message = "Đã xóa toàn bộ điểm"
-                    },
+                    onClick = { showClearConfirmation = true },
                     enabled = points.isNotEmpty()
-                ) {
-                    Text("Xóa tất cả")
-                }
+                ) { Text("Xóa tất cả") }
             }
+
             if (points.isEmpty()) {
-                Text(
-                    "Chưa có điểm đo. Chọn “Nhập điểm” để thêm tọa độ WGS84.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 13.sp
-                )
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(150.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant
+                    )
                 ) {
-                    itemsIndexed(points) { index, point ->
-                        PointRow(
-                            index = index,
-                            point = point,
-                            onDelete = {
-                                points.removeAt(index)
-                                if (points.size < 3) polygonClosed = false
-                            }
-                        )
-                    }
+                    Text(
+                        "Chưa có dữ liệu khảo sát. Nhấn “Nhập điểm” để thêm tọa độ WGS84.",
+                        modifier = Modifier.padding(16.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            } else {
+                points.forEachIndexed { index, point ->
+                    PointRow(
+                        index = index,
+                        point = point,
+                        onEdit = {
+                            editingPointIndex = index
+                            showPointDialog = true
+                        },
+                        onDelete = {
+                            points.removeAt(index)
+                            if (points.size < 3) polygonClosed = false
+                            message = "Đã xóa điểm P${index + 1}"
+                        }
+                    )
                 }
             }
+
             Text(
                 message,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 12.sp
+                color = MaterialTheme.colorScheme.primary,
+                style = MaterialTheme.typography.bodySmall
             )
             Text(
-                "GIS Survey VN • Bản nền khởi tạo",
+                "Lưu ý: diện tích hiện tính trên mặt phẳng cục bộ để tham khảo, chưa dùng cho hồ sơ địa chính.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall
+            )
+            Text(
+                "GIS Survey VN • Giai đoạn 1",
                 modifier = Modifier.align(Alignment.CenterHorizontally),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 11.sp
@@ -181,14 +189,43 @@ private fun GISSurveyApp() {
         }
     }
 
-    if (showAddPoint) {
-        AddPointDialog(
-            onDismiss = { showAddPoint = false },
-            onAdd = { latitude, longitude ->
-                points.add(SurveyPoint(latitude, longitude))
+    if (showPointDialog) {
+        val selectedPoint = editingPointIndex?.let(points::getOrNull)
+        PointEditorDialog(
+            initialPoint = selectedPoint,
+            onDismiss = { showPointDialog = false },
+            onSave = { latitude, longitude ->
+                val updatedPoint = SurveyPoint(latitude, longitude)
+                val index = editingPointIndex
+                if (index == null) {
+                    points.add(updatedPoint)
+                    message = "Đã thêm điểm P${points.size}"
+                } else if (index in points.indices) {
+                    points[index] = updatedPoint
+                    message = "Đã cập nhật điểm P${index + 1}"
+                }
                 polygonClosed = false
-                message = "Đã thêm điểm P${points.size}"
-                showAddPoint = false
+                showPointDialog = false
+                editingPointIndex = null
+            }
+        )
+    }
+
+    if (showClearConfirmation) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirmation = false },
+            title = { Text("Xóa toàn bộ điểm đo?") },
+            text = { Text("Thao tác này sẽ xóa ${points.size} điểm khỏi phiên khảo sát hiện tại.") },
+            confirmButton = {
+                Button(onClick = {
+                    points.clear()
+                    polygonClosed = false
+                    message = "Đã xóa toàn bộ điểm"
+                    showClearConfirmation = false
+                }) { Text("Xóa dữ liệu") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirmation = false }) { Text("Giữ lại") }
             }
         )
     }
@@ -201,29 +238,29 @@ private fun Header() {
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 "GIS SURVEY VN",
-                fontSize = 21.sp,
-                fontWeight = FontWeight.Bold,
+                fontSize = 22.sp,
+                fontWeight = FontWeight.ExtraBold,
                 color = MaterialTheme.colorScheme.primary
             )
             Text(
-                "KHẢO SÁT • ĐO ĐẠC • BẢN ĐỒ",
+                "KHẢO SÁT  •  ĐO ĐẠC  •  BẢN ĐỒ",
                 fontSize = 10.sp,
-                letterSpacing = 1.2.sp,
+                letterSpacing = 1.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
         Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = Color(0xFFE2F3E8)
+            shape = RoundedCornerShape(50),
+            color = Color(0xFFE3F3E8)
         ) {
             Text(
-                "● OFFLINE",
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                "● GIAI ĐOẠN 1",
+                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
                 color = Color(0xFF176B3A),
-                fontSize = 11.sp,
+                fontSize = 10.sp,
                 fontWeight = FontWeight.Bold
             )
         }
@@ -238,15 +275,18 @@ private fun CoordinateCard() {
         )
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp)
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Text("HỆ TỌA ĐỘ HIỆN TẠI", fontSize = 10.sp, fontWeight = FontWeight.Bold)
-            Text("WGS84  •  Vĩ độ / Kinh độ", fontSize = 14.sp)
             Text(
-                "VN2000: mô-đun chuyển đổi sẽ được tích hợp ở bước tiếp theo",
+                "HỆ TỌA ĐỘ NHẬP LIỆU",
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Text("WGS84 • Vĩ độ / Kinh độ", fontWeight = FontWeight.SemiBold)
+            Text(
+                "VN2000 sẽ được cấu hình ở giai đoạn chuyển đổi hệ tọa độ.",
                 fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -260,52 +300,49 @@ private fun MapPlaceholder(
     polygonClosed: Boolean,
     modifier: Modifier = Modifier
 ) {
-    Card(
-        modifier = modifier,
-        shape = RoundedCornerShape(18.dp)
-    ) {
+    Card(modifier = modifier, shape = RoundedCornerShape(20.dp)) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xFFE9EFE8))
+                .background(Color(0xFFE8F0E8))
                 .padding(16.dp),
-            verticalArrangement = Arrangement.SpaceBetween
+            verticalArrangement = Arrangement.SpaceBetween,
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(
-                    color = Color.White.copy(alpha = 0.92f),
-                    shape = RoundedCornerShape(8.dp)
-                ) {
+                Surface(color = Color.White.copy(alpha = 0.94f), shape = RoundedCornerShape(8.dp)) {
                     Text(
-                        "BẢN ĐỒ KHẢO SÁT",
+                        "KHU VỰC KHẢO SÁT",
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        color = Color(0xFF244A36),
                         fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF244A36)
+                        fontWeight = FontWeight.Bold
                     )
                 }
                 Text("⌖", color = Color(0xFF244A36), fontSize = 25.sp)
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("▱", fontSize = 48.sp, color = Color(0xFF52765C))
+                Text("⌖", fontSize = 42.sp, color = Color(0xFF52765C))
                 Text(
-                    if (pointCount == 0) "Khu vực bản đồ" else "$pointCount điểm khảo sát",
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFF244A36)
+                    if (pointCount == 0) "Sẵn sàng tạo dữ liệu đo" else "$pointCount điểm khảo sát",
+                    color = Color(0xFF244A36),
+                    fontWeight = FontWeight.Bold
                 )
                 Text(
-                    if (polygonClosed) "Thửa đất đã khép kín" else "Bản đồ trực tuyến sẽ hiển thị tại đây",
-                    fontSize = 11.sp,
-                    color = Color(0xFF52765C)
+                    if (polygonClosed) "Đường bao thửa đã khép kín" else "Bản đồ nền sẽ được tích hợp ở giai đoạn 2",
+                    color = Color(0xFF52765C),
+                    fontSize = 11.sp
                 )
             }
             Text(
-                "MapLibre sẽ được tích hợp ở bước bản đồ",
-                fontSize = 10.sp,
-                color = Color(0xFF52765C)
+                "BẢN XEM TRƯỚC • CHƯA PHẢI BẢN ĐỒ THỰC",
+                color = Color(0xFF52765C),
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Medium
             )
         }
     }
@@ -315,7 +352,8 @@ private fun MapPlaceholder(
 private fun MeasurementSummary(
     area: Double,
     perimeter: Double,
-    pointCount: Int
+    pointCount: Int,
+    polygonClosed: Boolean
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -323,12 +361,12 @@ private fun MeasurementSummary(
     ) {
         MetricCard(
             title = "DIỆN TÍCH",
-            value = if (area > 0) String.format("%.2f m²", area) else "— m²",
+            value = if (polygonClosed) formatMeasurement(area, "m²") else "—",
             modifier = Modifier.weight(1f)
         )
         MetricCard(
-            title = "CHU VI",
-            value = if (perimeter > 0) String.format("%.2f m", perimeter) else "— m",
+            title = if (polygonClosed) "CHU VI" else "CHIỀU DÀI",
+            value = if (perimeter > 0.0) formatMeasurement(perimeter, "m") else "—",
             modifier = Modifier.weight(1f)
         )
         MetricCard(
@@ -343,10 +381,15 @@ private fun MeasurementSummary(
 private fun MetricCard(title: String, value: String, modifier: Modifier = Modifier) {
     Card(modifier = modifier) {
         Column(
-            modifier = Modifier.padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Text(title, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+            Text(
+                title,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
             Text(value, fontSize = 15.sp, fontWeight = FontWeight.Bold)
         }
     }
@@ -356,53 +399,88 @@ private fun MetricCard(title: String, value: String, modifier: Modifier = Modifi
 private fun PointRow(
     index: Int,
     point: SurveyPoint,
+    onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
-    Card {
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("P${index + 1}", fontWeight = FontWeight.Bold)
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer,
+                shape = RoundedCornerShape(8.dp)
+            ) {
+                Text(
+                    "P${index + 1}",
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp
+                )
+            }
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text("Vĩ độ: ${"%.7f".format(point.latitude)}", fontSize = 12.sp)
-                Text("Kinh độ: ${"%.7f".format(point.longitude)}", fontSize = 12.sp)
+                Text("Vĩ độ: ${formatCoordinate(point.latitude)}", fontSize = 12.sp)
+                Text(
+                    "Kinh độ: ${formatCoordinate(point.longitude)}",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
+            TextButton(onClick = onEdit) { Text("Sửa") }
             TextButton(onClick = onDelete) { Text("Xóa") }
         }
     }
 }
 
 @Composable
-private fun AddPointDialog(
+private fun PointEditorDialog(
+    initialPoint: SurveyPoint?,
     onDismiss: () -> Unit,
-    onAdd: (Double, Double) -> Unit
+    onSave: (Double, Double) -> Unit
 ) {
-    var latitude by remember { mutableStateOf("") }
-    var longitude by remember { mutableStateOf("") }
+    var latitude by remember(initialPoint) {
+        mutableStateOf(initialPoint?.latitude?.toString().orEmpty())
+    }
+    var longitude by remember(initialPoint) {
+        mutableStateOf(initialPoint?.longitude?.toString().orEmpty())
+    }
     var error by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Nhập tọa độ WGS84") },
+        title = { Text(if (initialPoint == null) "Thêm điểm khảo sát" else "Chỉnh sửa điểm") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Nhập tọa độ theo hệ WGS84 (độ thập phân).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 OutlinedTextField(
                     value = latitude,
                     onValueChange = { latitude = it; error = null },
                     label = { Text("Vĩ độ (Latitude)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true
                 )
                 OutlinedTextField(
                     value = longitude,
                     onValueChange = { longitude = it; error = null },
                     label = { Text("Kinh độ (Longitude)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true
                 )
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                error?.let {
+                    Text(
+                        it,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
             }
         },
         confirmButton = {
@@ -410,13 +488,15 @@ private fun AddPointDialog(
                 val lat = latitude.trim().replace(',', '.').toDoubleOrNull()
                 val lon = longitude.trim().replace(',', '.').toDoubleOrNull()
                 when {
-                    lat == null || lon == null -> error = "Vui lòng nhập tọa độ hợp lệ."
-                    lat !in -90.0..90.0 -> error = "Vĩ độ phải từ -90 đến 90."
-                    lon !in -180.0..180.0 -> error = "Kinh độ phải từ -180 đến 180."
-                    else -> onAdd(lat, lon)
+                    lat == null || lon == null -> error = "Vui lòng nhập đủ hai tọa độ hợp lệ."
+                    !lat.isFinite() || lat !in -90.0..90.0 ->
+                        error = "Vĩ độ phải nằm trong khoảng -90 đến 90."
+                    !lon.isFinite() || lon !in -180.0..180.0 ->
+                        error = "Kinh độ phải nằm trong khoảng -180 đến 180."
+                    else -> onSave(lat, lon)
                 }
             }) {
-                Text("Thêm điểm")
+                Text(if (initialPoint == null) "Thêm điểm" else "Lưu thay đổi")
             }
         },
         dismissButton = {
@@ -425,38 +505,8 @@ private fun AddPointDialog(
     )
 }
 
-private fun distanceMeters(a: SurveyPoint, b: SurveyPoint): Double {
-    val lat1 = Math.toRadians(a.latitude)
-    val lat2 = Math.toRadians(b.latitude)
-    val dLat = lat2 - lat1
-    val dLon = Math.toRadians(b.longitude - a.longitude)
-    val h = sin(dLat / 2) * sin(dLat / 2) +
-        cos(lat1) * cos(lat2) * sin(dLon / 2) * sin(dLon / 2)
-    return 2 * EARTH_RADIUS_M * atan2(sqrt(h), sqrt(1 - h))
-}
+private fun formatCoordinate(value: Double): String =
+    String.format(Locale.US, "%.7f", value)
 
-private fun calculatePerimeter(points: List<SurveyPoint>, closed: Boolean): Double {
-    if (points.size < 2) return 0.0
-    var total = 0.0
-    for (i in 0 until points.lastIndex) {
-        total += distanceMeters(points[i], points[i + 1])
-    }
-    if (closed && points.size >= 3) total += distanceMeters(points.last(), points.first())
-    return total
-}
-
-private fun calculateArea(points: List<SurveyPoint>, closed: Boolean): Double {
-    if (!closed || points.size < 3) return 0.0
-    val meanLat = Math.toRadians(points.map { it.latitude }.average())
-    var sum = 0.0
-    for (i in points.indices) {
-        val current = points[i]
-        val next = points[(i + 1) % points.size]
-        val x1 = EARTH_RADIUS_M * Math.toRadians(current.longitude) * cos(meanLat)
-        val y1 = EARTH_RADIUS_M * Math.toRadians(current.latitude)
-        val x2 = EARTH_RADIUS_M * Math.toRadians(next.longitude) * cos(meanLat)
-        val y2 = EARTH_RADIUS_M * Math.toRadians(next.latitude)
-        sum += x1 * y2 - x2 * y1
-    }
-    return kotlin.math.abs(sum) / 2.0
-}
+private fun formatMeasurement(value: Double, unit: String): String =
+    "${String.format(Locale.US, "%,.2f", value)} $unit"
