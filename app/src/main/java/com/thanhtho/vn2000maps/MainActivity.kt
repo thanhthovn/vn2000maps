@@ -246,6 +246,8 @@ private fun GISSurveyApp() {
                 style = MaterialTheme.typography.bodySmall
             )
 
+            Vn2000ConverterCard()
+
             MeasurementSummary(
                 area = area,
                 perimeter = perimeter,
@@ -337,12 +339,12 @@ private fun GISSurveyApp() {
                 style = MaterialTheme.typography.bodySmall
             )
             Text(
-                "Diện tích hiện vẫn tính bằng mặt phẳng cục bộ để tham khảo. Chưa dùng cho hồ sơ địa chính; VN2000 sẽ được triển khai ở giai đoạn 3.",
+                "Diện tích hiện vẫn tính bằng mặt phẳng cục bộ để tham khảo. Chưa dùng cho hồ sơ địa chính; cần kiểm định với điểm khống chế trước khi sử dụng.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall
             )
             Text(
-                "GIS Survey VN • Giai đoạn 2",
+                "GIS Survey VN • Giai đoạn 3",
                 modifier = Modifier.align(Alignment.CenterHorizontally),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 11.sp
@@ -430,7 +432,7 @@ private fun Header() {
             color = MaterialTheme.colorScheme.primaryContainer
         ) {
             Text(
-                "● GIAI ĐOẠN 2",
+                "● GIAI ĐOẠN 3",
                 modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                 fontSize = 10.sp,
