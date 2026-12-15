@@ -11,18 +11,19 @@ import java.util.Locale
 
 @Composable
 fun Vn2000ConverterCard() {
-    var meridian by remember { mutableStateOf("107.75") }
+    var meridian by remember { mutableStateOf("107.75") }; var scale by remember { mutableStateOf("0.9999") }
     var lat by remember { mutableStateOf("") }; var lon by remember { mutableStateOf("") }
     var east by remember { mutableStateOf("") }; var north by remember { mutableStateOf("") }
     var forward by remember { mutableStateOf<ProjectedCoordinate?>(null) }
     var reverse by remember { mutableStateOf<Pair<Double,Double>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    val p=Vn2000Parameters(meridian.replace(',','.').toDoubleOrNull()?:Double.NaN)
+    val p=Vn2000Parameters(meridian.replace(',','.').toDoubleOrNull()?:Double.NaN, scaleFactor=scale.replace(',','.').toDoubleOrNull()?:Double.NaN)
     Card(modifier=Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement=Arrangement.spacedBy(8.dp)) {
             Text("CHUYỂN ĐỔI WGS84 ↔ VN2000",fontWeight=FontWeight.Bold,color=MaterialTheme.colorScheme.primary)
             OutlinedTextField(meridian,{meridian=it;forward=null;reverse=null},label={Text("Kinh tuyến trục (độ)")},supportingText={Text("Nhập theo tỉnh và hồ sơ đo đạc; không tự suy đoán.")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),singleLine=true,modifier=Modifier.fillMaxWidth())
-            Text("Phép chiếu TM • k₀ = 0,9999 • X₀ = 500.000 m • Y₀ = 0 m",style=MaterialTheme.typography.bodySmall)
+            OutlinedTextField(scale,{scale=it;forward=null;reverse=null},label={Text("Hệ số tỷ lệ k₀")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),singleLine=true,modifier=Modifier.fillMaxWidth())
+            Text("Phép chiếu TM • X₀ = 500.000 m • Y₀ = 0 m • nhập k₀ theo múi chiếu/hồ sơ",style=MaterialTheme.typography.bodySmall)
             Text("WGS84 → VN2000",fontWeight=FontWeight.SemiBold)
             OutlinedTextField(lat,{lat=it},label={Text("Vĩ độ")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),singleLine=true,modifier=Modifier.fillMaxWidth())
             OutlinedTextField(lon,{lon=it},label={Text("Kinh độ")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),singleLine=true,modifier=Modifier.fillMaxWidth())
