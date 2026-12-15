@@ -32,7 +32,7 @@ object Vn2000Projection {
     private fun helmert(v:DoubleArray):DoubleArray {
         val q=Math.PI/(180.0*3600.0); val rx=RX*q; val ry=RY*q; val rz=RZ*q
         val x=v[0];val y=v[1];val z=v[2]
-        return doubleArrayOf(TX+S*(x+rz*y-ry*z),TY+S*(-rz*x+y+rx*z),TZ+S*(ry*x-rx*y+z))
+        return doubleArrayOf(TX+S*(x-rz*y+ry*z),TY+S*(rz*x+y-rx*z),TZ+S*(-ry*x+rx*y+z))
     }
     private fun inverseHelmert(t:DoubleArray):DoubleArray {
         val v=doubleArrayOf(t[0]-TX,t[1]-TY,t[2]-TZ)
