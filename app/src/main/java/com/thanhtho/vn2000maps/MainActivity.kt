@@ -1,10 +1,18 @@
 package com.thanhtho.vn2000maps
 
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.os.Bundle
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.background
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -30,6 +38,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -37,11 +46,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import com.thanhtho.vn2000maps.ui.theme.VN2000MapsTheme
 import java.util.Locale
 
@@ -59,12 +69,96 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun GISSurveyApp() {
+    val context = LocalContext.current
     val points = remember { mutableStateListOf<SurveyPoint>() }
     var showPointDialog by remember { mutableStateOf(false) }
     var editingPointIndex by remember { mutableStateOf<Int?>(null) }
     var showClearConfirmation by remember { mutableStateOf(false) }
     var polygonClosed by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("Sẵn sàng khảo sát") }
+    var cameraTarget by remember { mutableStateOf<SurveyPoint?>(null) }
+    var currentLocation by remember { mutableStateOf<SurveyLocation?>(null) }
+
+    var hasLocationPermission by remember {
+        mutableStateOf(context.hasSurveyLocationPermission())
+    }
+
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { permissions ->
+        hasLocationPermission = permissions.values.any { it } ||
+            context.hasSurveyLocationPermission()
+        message = if (hasLocationPermission) {
+            "Đã cấp quyền vị trí. Đang tìm tín hiệu GPS..."
+        } else {
+            "Chưa được cấp quyền vị trí. Bạn vẫn có thể chạm bản đồ để thêm điểm."
+        }
+    }
+
+    DisposableEffect(hasLocationPermission) {
+        if (!hasLocationPermission) {
+            onDispose { }
+        } else {
+            val locationManager =
+                context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+            val fineGranted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.ACCESS_FINE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+
+            val listener = object : LocationListener {
+                override fun onLocationChanged(location: Location) {
+                    currentLocation = SurveyLocation(
+                        latitude = location.latitude,
+                        longitude = location.longitude,
+                        accuracyMeters = location.accuracy,
+                        provider = location.provider ?: "unknown"
+                    )
+                }
+            }
+
+            try {
+                val enabledProviders = locationManager.getProviders(true)
+                val providersToUse = buildList {
+                    if (fineGranted && LocationManager.GPS_PROVIDER in enabledProviders) {
+                        add(LocationManager.GPS_PROVIDER)
+                    }
+                    if (LocationManager.NETWORK_PROVIDER in enabledProviders) {
+                        add(LocationManager.NETWORK_PROVIDER)
+                    }
+                }
+
+                providersToUse.forEach { provider ->
+                    locationManager.getLastKnownLocation(provider)?.let { lastKnown ->
+                        val previous = currentLocation
+                        if (previous == null || lastKnown.accuracy < previous.accuracyMeters) {
+                            currentLocation = SurveyLocation(
+                                latitude = lastKnown.latitude,
+                                longitude = lastKnown.longitude,
+                                accuracyMeters = lastKnown.accuracy,
+                                provider = lastKnown.provider ?: provider
+                            )
+                        }
+                    }
+                    locationManager.requestLocationUpdates(
+                        provider,
+                        1_000L,
+                        1f,
+                        listener,
+                        Looper.getMainLooper()
+                    )
+                }
+            } catch (_: SecurityException) {
+                message = "Android chưa cho phép truy cập vị trí."
+            } catch (_: IllegalArgumentException) {
+                message = "Thiết bị không có nhà cung cấp vị trí khả dụng."
+            }
+
+            onDispose {
+                locationManager.removeUpdates(listener)
+            }
+        }
+    }
 
     val area = calculateArea(points, polygonClosed)
     val perimeter = calculatePerimeter(points, polygonClosed)
@@ -80,28 +174,89 @@ private fun GISSurveyApp() {
         ) {
             Header()
             CoordinateCard()
-            MapPlaceholder(
-                pointCount = points.size,
+
+            MapLibreSurveyMap(
+                points = points.toList(),
                 polygonClosed = polygonClosed,
-                modifier = Modifier.fillMaxWidth().height(190.dp)
+                currentLocation = currentLocation,
+                cameraTarget = cameraTarget,
+                onMapTap = { latitude, longitude ->
+                    points.add(SurveyPoint(latitude, longitude))
+                    polygonClosed = false
+                    message = "Đã thêm điểm P${points.size} từ vị trí chạm bản đồ"
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(320.dp)
             )
-            MeasurementSummary(
-                area = area,
-                perimeter = perimeter,
-                pointCount = points.size,
-                polygonClosed = polygonClosed
+
+            Text(
+                "OpenFreeMap © OpenMapTiles • Dữ liệu © OpenStreetMap contributors",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 10.sp
             )
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Button(
                     onClick = {
+                        if (!hasLocationPermission) {
+                            locationPermissionLauncher.launch(
+                                arrayOf(
+                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                    Manifest.permission.ACCESS_COARSE_LOCATION
+                                )
+                            )
+                        } else {
+                            val fix = currentLocation
+                            if (fix == null) {
+                                message = "Đang chờ tín hiệu GPS/vị trí. Hãy bật Dịch vụ vị trí."
+                            } else {
+                                cameraTarget = SurveyPoint(fix.latitude, fix.longitude)
+                                message = "Đã định vị: độ chính xác khoảng ${fix.accuracyMeters.toInt()} m"
+                            }
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(if (hasLocationPermission) "⌖ Vị trí của tôi" else "Bật GPS")
+                }
+                OutlinedButton(
+                    onClick = {
                         editingPointIndex = null
                         showPointDialog = true
                     },
                     modifier = Modifier.weight(1f)
-                ) { Text("+ Nhập điểm") }
+                ) {
+                    Text("+ Nhập tọa độ")
+                }
+            }
+
+            currentLocation?.let { fix ->
+                Text(
+                    "Vị trí hiện tại: ${formatCoordinate(fix.latitude)}, ${formatCoordinate(fix.longitude)}  •  ±${fix.accuracyMeters.toInt()} m",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            } ?: Text(
+                if (hasLocationPermission) "Đang chờ vị trí thiết bị..." else "GPS chưa được bật. Có thể tiếp tục thêm điểm bằng cách chạm bản đồ.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall
+            )
+
+            MeasurementSummary(
+                area = area,
+                perimeter = perimeter,
+                pointCount = points.size,
+                polygonClosed = polygonClosed
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 OutlinedButton(
                     onClick = {
                         if (!polygonClosed) {
@@ -118,8 +273,18 @@ private fun GISSurveyApp() {
                     },
                     enabled = points.size >= 3,
                     modifier = Modifier.weight(1f)
-                ) { Text(if (polygonClosed) "Mở thửa" else "Khép thửa") }
+                ) {
+                    Text(if (polygonClosed) "Mở thửa" else "Khép thửa")
+                }
+                TextButton(
+                    onClick = { showClearConfirmation = true },
+                    enabled = points.isNotEmpty(),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Xóa tất cả điểm")
+                }
             }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -128,15 +293,11 @@ private fun GISSurveyApp() {
                 Column {
                     Text("Danh sách điểm", fontWeight = FontWeight.Bold)
                     Text(
-                        "${points.size} điểm đã nhập",
+                        "${points.size} điểm khảo sát",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                TextButton(
-                    onClick = { showClearConfirmation = true },
-                    enabled = points.isNotEmpty()
-                ) { Text("Xóa tất cả") }
             }
 
             if (points.isEmpty()) {
@@ -146,7 +307,7 @@ private fun GISSurveyApp() {
                     )
                 ) {
                     Text(
-                        "Chưa có dữ liệu khảo sát. Nhấn “Nhập điểm” để thêm tọa độ WGS84.",
+                        "Chưa có điểm đo. Chạm trực tiếp lên bản đồ hoặc nhập tọa độ WGS84.",
                         modifier = Modifier.padding(16.dp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodyMedium
@@ -176,12 +337,12 @@ private fun GISSurveyApp() {
                 style = MaterialTheme.typography.bodySmall
             )
             Text(
-                "Lưu ý: diện tích hiện tính trên mặt phẳng cục bộ để tham khảo, chưa dùng cho hồ sơ địa chính.",
+                "Diện tích hiện vẫn tính bằng mặt phẳng cục bộ để tham khảo. Chưa dùng cho hồ sơ địa chính; VN2000 sẽ được triển khai ở giai đoạn 3.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall
             )
             Text(
-                "GIS Survey VN • Giai đoạn 1",
+                "GIS Survey VN • Giai đoạn 2",
                 modifier = Modifier.align(Alignment.CenterHorizontally),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 11.sp
@@ -231,6 +392,18 @@ private fun GISSurveyApp() {
     }
 }
 
+private fun Context.hasSurveyLocationPermission(): Boolean {
+    val fine = ContextCompat.checkSelfPermission(
+        this,
+        Manifest.permission.ACCESS_FINE_LOCATION
+    ) == PackageManager.PERMISSION_GRANTED
+    val coarse = ContextCompat.checkSelfPermission(
+        this,
+        Manifest.permission.ACCESS_COARSE_LOCATION
+    ) == PackageManager.PERMISSION_GRANTED
+    return fine || coarse
+}
+
 @Composable
 private fun Header() {
     Row(
@@ -254,12 +427,12 @@ private fun Header() {
         }
         Surface(
             shape = RoundedCornerShape(50),
-            color = Color(0xFFE3F3E8)
+            color = MaterialTheme.colorScheme.primaryContainer
         ) {
             Text(
-                "● GIAI ĐOẠN 1",
+                "● GIAI ĐOẠN 2",
                 modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
-                color = Color(0xFF176B3A),
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold
             )
@@ -279,70 +452,16 @@ private fun CoordinateCard() {
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Text(
-                "HỆ TỌA ĐỘ NHẬP LIỆU",
+                "HỆ TỌA ĐỘ BẢN ĐỒ",
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.primary
             )
             Text("WGS84 • Vĩ độ / Kinh độ", fontWeight = FontWeight.SemiBold)
             Text(
-                "VN2000 sẽ được cấu hình ở giai đoạn chuyển đổi hệ tọa độ.",
+                "Chạm bản đồ để thêm điểm. Bản đồ nền đường phố tải qua Internet.",
                 fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}
-
-@Composable
-private fun MapPlaceholder(
-    pointCount: Int,
-    polygonClosed: Boolean,
-    modifier: Modifier = Modifier
-) {
-    Card(modifier = modifier, shape = RoundedCornerShape(20.dp)) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color(0xFFE8F0E8))
-                .padding(16.dp),
-            verticalArrangement = Arrangement.SpaceBetween,
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Surface(color = Color.White.copy(alpha = 0.94f), shape = RoundedCornerShape(8.dp)) {
-                    Text(
-                        "KHU VỰC KHẢO SÁT",
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        color = Color(0xFF244A36),
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                Text("⌖", color = Color(0xFF244A36), fontSize = 25.sp)
-            }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("⌖", fontSize = 42.sp, color = Color(0xFF52765C))
-                Text(
-                    if (pointCount == 0) "Sẵn sàng tạo dữ liệu đo" else "$pointCount điểm khảo sát",
-                    color = Color(0xFF244A36),
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    if (polygonClosed) "Đường bao thửa đã khép kín" else "Bản đồ nền sẽ được tích hợp ở giai đoạn 2",
-                    color = Color(0xFF52765C),
-                    fontSize = 11.sp
-                )
-            }
-            Text(
-                "BẢN XEM TRƯỚC • CHƯA PHẢI BẢN ĐỒ THỰC",
-                color = Color(0xFF52765C),
-                fontSize = 9.sp,
-                fontWeight = FontWeight.Medium
             )
         }
     }
