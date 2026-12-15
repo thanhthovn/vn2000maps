@@ -11,7 +11,7 @@ import java.util.Locale
 
 @Composable
 fun Vn2000ConverterCard() {
-    var meridian by remember { mutableStateOf("107.75") }; var scale by remember { mutableStateOf("0.9999") }
+    var meridian by remember { mutableStateOf("") }; var scale by remember { mutableStateOf("0.9999") }
     var lat by remember { mutableStateOf("") }; var lon by remember { mutableStateOf("") }
     var east by remember { mutableStateOf("") }; var north by remember { mutableStateOf("") }
     var forward by remember { mutableStateOf<ProjectedCoordinate?>(null) }
