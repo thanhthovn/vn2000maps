@@ -11,7 +11,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -53,7 +52,6 @@ fun MapLibreSurveyMap(
     onMapTap: (Double, Double) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val latestOnMapTap by rememberUpdatedState(onMapTap)
 
@@ -184,7 +182,7 @@ private fun addSurveyLayers(style: Style) {
 }
 
 private fun emptyFeatureCollection(): FeatureCollection =
-    FeatureCollection.fromFeatures(emptyArray())
+    FeatureCollection.fromFeatures(emptyArray<Feature>())
 
 private fun pointFeatureCollection(points: List<SurveyPoint>): FeatureCollection {
     val features = points.map { point ->
