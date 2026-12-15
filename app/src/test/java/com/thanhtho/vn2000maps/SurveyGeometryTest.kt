@@ -17,7 +17,7 @@ class SurveyGeometryTest {
         val openLength = calculatePerimeter(square, closed = false)
         val closedLength = calculatePerimeter(square, closed = true)
 
-        assertEquals(3, 3) // Documents the three measured segments in the open square path.
+        assertEquals(333.6, openLength, 1.0)
         assertEquals(111.2, closedLength - openLength, 0.5)
     }
 
