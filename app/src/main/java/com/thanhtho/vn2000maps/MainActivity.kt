@@ -30,6 +30,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -37,6 +38,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -44,6 +46,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -54,6 +57,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.thanhtho.vn2000maps.ui.theme.VN2000MapsTheme
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -78,6 +82,7 @@ private fun GISSurveyApp() {
     var message by remember { mutableStateOf("Sẵn sàng khảo sát") }
     var cameraTarget by remember { mutableStateOf<SurveyPoint?>(null) }
     var currentLocation by remember { mutableStateOf<SurveyLocation?>(null) }
+    var selectedCoordinate by remember { mutableStateOf<SurveyPoint?>(null) }
 
     var hasLocationPermission by remember {
         mutableStateOf(context.hasSurveyLocationPermission())
@@ -182,6 +187,7 @@ private fun GISSurveyApp() {
                 cameraTarget = cameraTarget,
                 onMapTap = { latitude, longitude ->
                     points.add(SurveyPoint(latitude, longitude))
+                    selectedCoordinate = SurveyPoint(latitude, longitude)
                     polygonClosed = false
                     message = "Đã thêm điểm P${points.size} từ vị trí chạm bản đồ"
                 },
@@ -247,6 +253,11 @@ private fun GISSurveyApp() {
             )
 
             Vn2000ConverterCard()
+            GisLookupCard(
+                coordinate = selectedCoordinate ?: points.lastOrNull()?.let { SurveyPoint(it.latitude, it.longitude) }
+                    ?: currentLocation?.let { SurveyPoint(it.latitude, it.longitude) },
+                onCoordinateChanged = { selectedCoordinate = it }
+            )
 
             MeasurementSummary(
                 area = area,
@@ -495,6 +506,85 @@ private fun MeasurementSummary(
             value = pointCount.toString(),
             modifier = Modifier.weight(1f)
         )
+    }
+}
+
+@Composable
+private fun GisLookupCard(
+    coordinate: SurveyPoint?,
+    onCoordinateChanged: (SurveyPoint) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var latitude by remember(coordinate) { mutableStateOf(coordinate?.latitude?.let(::formatCoordinate).orEmpty()) }
+    var longitude by remember(coordinate) { mutableStateOf(coordinate?.longitude?.let(::formatCoordinate).orEmpty()) }
+    var result by remember { mutableStateOf<GisApiResult?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var loading by remember { mutableStateOf(false) }
+
+    fun query(path: String, parameters: Map<String, String>, title: String) {
+        scope.launch {
+            loading = true
+            error = null
+            try {
+                result = GisApi.lookup(path, parameters, title)
+            } catch (exception: Exception) {
+                error = exception.message ?: "Không thể kết nối API GIS."
+            } finally {
+                loading = false
+            }
+        }
+    }
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("TRA CỨU DỮ LIỆU GIS", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+            Text("Dùng tọa độ WGS84 để tra cứu thông tin từ vn2000.vn.", style = MaterialTheme.typography.bodySmall)
+            OutlinedTextField(latitude, { latitude = it }, label = { Text("Vĩ độ") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(longitude, { longitude = it }, label = { Text("Kinh độ") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+            val lat = latitude.trim().replace(',', '.').toDoubleOrNull()
+            val lon = longitude.trim().replace(',', '.').toDoubleOrNull()
+            val valid = lat != null && lon != null && lat.isFinite() && lat in -90.0..90.0 && lon.isFinite() && lon in -180.0..180.0
+            if (coordinate != null) {
+                TextButton(onClick = {
+                    latitude = formatCoordinate(coordinate.latitude)
+                    longitude = formatCoordinate(coordinate.longitude)
+                }) { Text("Dùng tọa độ điểm đang chọn") }
+            }
+            if (!valid && (latitude.isNotBlank() || longitude.isNotBlank())) {
+                Text("Nhập vĩ độ từ -90 đến 90 và kinh độ từ -180 đến 180.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            }
+            val latString = lat?.toString().orEmpty()
+            val lonString = lon?.toString().orEmpty()
+            Button(
+                onClick = { query("thongtindiachinh", mapOf("vido" to latString, "kinhdo" to lonString), "Thông tin địa chính") },
+                enabled = valid && !loading,
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Tra cứu địa chính") }
+            Button(
+                onClick = { query("thongtindialy", mapOf("vido" to latString, "kinhdo" to lonString), "Thông tin địa lý") },
+                enabled = valid && !loading,
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Tra cứu địa lý") }
+            Button(
+                onClick = { query("docao", mapOf("vido" to latString, "kinhdo" to lonString), "Cao độ") },
+                enabled = valid && !loading,
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Lấy cao độ") }
+            var radius by remember { mutableStateOf("500") }
+            OutlinedTextField(radius, { radius = it.filter(Char::isDigit) }, label = { Text("Bán kính dân số (m)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
+            Button(
+                onClick = { query("matdodanso", mapOf("vido" to latString, "kinhdo" to lonString, "bankinh_m" to radius), "Diện tích và dân số trong bán kính $radius m") },
+                enabled = valid && radius.toIntOrNull() != null && !loading,
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Tra cứu dân số và mật độ") }
+            if (loading) CircularProgressIndicator()
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+            result?.let { response ->
+                HorizontalDivider()
+                Text(response.title, fontWeight = FontWeight.SemiBold)
+                Text(response.body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
     }
 }
 
